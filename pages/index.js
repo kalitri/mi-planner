@@ -101,7 +101,7 @@ const NAV = [
 export default function Home() {
   const { user } = useAuth()
   const [view, setView]       = useState('hoy')
-  const [data, setData]       = useState({ tareas:[], eventos:[], quedadas:[], menu:{}, gastos:[], metricas:[], bodyGoal:null })
+  const [data, setData]       = useState({ tareas:[], eventos:[], quedadas:[], menu:{}, weekNotes:{}, gastos:[], metricas:[], bodyGoal:null })
   const [modal, setModal]     = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError]     = useState(null)
@@ -143,9 +143,12 @@ export default function Home() {
         supabase.from('dv_body_metrics').select('*').eq('user_id',user.id).order('date'),
         supabase.from('dv_body_goals').select('*').eq('user_id',user.id).maybeSingle(),
       ])
-      const menuObj={}
-      m.data?.forEach(r=>{ menuObj[r.date]={ Desayuno:r.desayuno||'', Almuerzo:r.almuerzo||'', Merienda:r.merienda||'', Cena:r.cena||'' } })
-      setData({ tareas:t.data||[], eventos:[...(e.data||[]).map(ev=>({...ev,categoria:ev.type||'general'})),...generarRecurrentes()], quedadas:q.data||[], menu:menuObj, gastos:g.data||[], metricas:met.data||[], bodyGoal:bgoal.data||null })
+      const menuObj={}, weekNotesObj={}
+      m.data?.forEach(r=>{
+        menuObj[r.date]={ Desayuno:r.desayuno||'', Almuerzo:r.almuerzo||'', Merienda:r.merienda||'', Cena:r.cena||'' }
+        if(r.week_notes) weekNotesObj[r.date]=r.week_notes
+      })
+      setData({ tareas:t.data||[], eventos:[...(e.data||[]).map(ev=>({...ev,categoria:ev.type||'general'})),...generarRecurrentes()], quedadas:q.data||[], menu:menuObj, weekNotes:weekNotesObj, gastos:g.data||[], metricas:met.data||[], bodyGoal:bgoal.data||null })
     } catch { if(!silent) setError('Error al conectar con la base de datos') }
     finally { if(!silent) setLoading(false) }
   }
@@ -267,6 +270,10 @@ export default function Home() {
     await supabase.from('dv_meals').upsert({date,user_id:user.id,[COMIDAS_COL[comida]]:valor||null},{onConflict:'date,user_id'})
     if (!silent&&valor) toast('Menú actualizado ✓')
   }
+  const setWeekNotes = async (mondayDate, notes) => {
+    setData(d=>({...d,weekNotes:{...d.weekNotes,[mondayDate]:notes}}))
+    await supabase.from('dv_meals').upsert({date:mondayDate,user_id:user.id,week_notes:notes||null},{onConflict:'date,user_id'})
+  }
 
   const handleLogout = async ()=>{ await supabase.auth.signOut() }
 
@@ -335,7 +342,7 @@ export default function Home() {
           {view==='futbol'     && <AgendaView      data={data} T={T} setModal={setModal} deleteEvento={deleteEvento} filtro="futbol"/>}
           {view==='workout'    && <AgendaView      data={data} T={T} setModal={setModal} deleteEvento={deleteEvento} filtro="workout"/>}
           {view==='quedadas'   && <QuedadasView    data={data} T={T} setModal={setModal} deleteQuedada={deleteQuedada} cycleStatus={cycleStatus}/>}
-          {view==='menu'       && <MenuView        data={data} T={T} setMeal={setMeal} toast={toast}/>}
+          {view==='menu'       && <MenuView        data={data} T={T} setMeal={setMeal} setWeekNotes={setWeekNotes} toast={toast}/>}
           {view==='finanzas'   && <FinanzasView    data={data} T={T} setModal={setModal} deleteGasto={deleteGasto}/>}
           {view==='stats'      && <StatsView       data={data} T={T}/>}
           {view==='buscar'     && <BuscarView      data={data} setModal={setModal}/>}
@@ -726,18 +733,23 @@ function QuedadaCard({ q, past, onEdit, onDel, onCycle }) {
 }
 
 // ── Menú ──────────────────────────────────────────────────────────────────────
-function MenuView({ data, T, setMeal, toast }) {
+function MenuView({ data, T, setMeal, setWeekNotes, toast }) {
   const dark=useDark(); const colors=th(dark)
   const [wOff, setWOff]       = useState(0)
   const [editing, setEditing] = useState(null)
   const [editVal, setEditVal] = useState('')
+  const [notesVal, setNotesVal] = useState(null)
 
-  const dates=getWeekDates(wOff)
+  const allDates = getWeekDates(wOff)
+  const dates    = allDates.slice(0, 5)  // Lunes–Viernes
+  const monday   = dates[0]
+
+  useEffect(()=>{ setNotesVal(data.weekNotes?.[monday]||'') }, [monday, data.weekNotes])
 
   const copiarSemana = async () => {
     const prev=getWeekDates(wOff-1)
     let count=0
-    for (let i=0;i<7;i++) {
+    for (let i=0;i<5;i++) {
       for (const comida of COMIDAS) {
         const srcVal=data.menu[prev[i]]?.[comida]
         if (srcVal&&!data.menu[dates[i]]?.[comida]) {
@@ -754,12 +766,14 @@ function MenuView({ data, T, setMeal, toast }) {
   const commit=(date,meal)=>{ setMeal(date,meal,editVal.trim()); setEditing(null) }
   const wLabel=wOff===0?'Esta semana':wOff>0?`+${wOff} sem.`:`${Math.abs(wOff)} sem. atrás`
 
+  const saveNotes=()=>{ setWeekNotes(monday, notesVal); toast('Notas guardadas ✓') }
+
   return (
     <div>
       <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:'1.5rem',flexWrap:'wrap',gap:12}}>
         <div>
-          <h1 style={{fontSize:26,fontWeight:600,color:colors.txt}}>🥗 Menú semanal</h1>
-          <p style={{color:colors.mut,fontSize:14,marginTop:4}}>Planifica tus comidas</p>
+          <h1 style={{fontSize:26,fontWeight:600,color:colors.txt}}>🥗 Dieta semanal</h1>
+          <p style={{color:colors.mut,fontSize:14,marginTop:4}}>Lunes a viernes</p>
         </div>
         <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
           <button onClick={copiarSemana} style={{...btnSec(dark),padding:'6px 12px',fontSize:12}}>📋 Copiar sem. anterior</button>
@@ -770,8 +784,8 @@ function MenuView({ data, T, setMeal, toast }) {
         </div>
       </div>
       <div style={{overflowX:'auto',borderRadius:12,border:`1px solid ${colors.border}`}}>
-        <table style={{width:'100%',borderCollapse:'collapse',tableLayout:'fixed',minWidth:500}}>
-          <colgroup><col style={{width:90}}/>{dates.map((_,i)=><col key={i}/>)}</colgroup>
+        <table style={{width:'100%',borderCollapse:'collapse',tableLayout:'fixed',minWidth:460}}>
+          <colgroup><col style={{width:80}}/>{dates.map((_,i)=><col key={i}/>)}</colgroup>
           <thead>
             <tr>
               <th style={{background:G[600],padding:'8px',textAlign:'left'}}></th>
@@ -787,7 +801,7 @@ function MenuView({ data, T, setMeal, toast }) {
           <tbody>
             {COMIDAS.map(meal=>(
               <tr key={meal}>
-                <td style={{background:dark?colors.inp:G[50],padding:'6px 10px',fontWeight:600,color:colors.mut,fontSize:12,textTransform:'uppercase',letterSpacing:'0.04em',border:`1px solid ${colors.border}`}}>{meal}</td>
+                <td style={{background:dark?colors.inp:G[50],padding:'6px 8px',fontWeight:600,color:colors.mut,fontSize:11,textTransform:'uppercase',letterSpacing:'0.04em',border:`1px solid ${colors.border}`}}>{meal}</td>
                 {dates.map(d=>{
                   const isT=d===T,isEd=editing?.date===d&&editing?.meal===meal,val=data.menu[d]?.[meal]
                   return <td key={d} style={{background:isT?(dark?`${colors.inp}88`:`${G[50]}99`):(dark?colors.card:'white'),border:`1px solid ${colors.border}`,padding:4,verticalAlign:'top'}}>
@@ -811,7 +825,19 @@ function MenuView({ data, T, setMeal, toast }) {
           </tbody>
         </table>
       </div>
-      <p style={{fontSize:12,color:colors.mut,marginTop:10,textAlign:'center'}}>Haz clic en cualquier celda para editar</p>
+
+      {/* Notas de la semana */}
+      <div style={{...cardStyle(dark),marginTop:'1.25rem'}}>
+        <div style={{fontSize:12,fontWeight:600,color:colors.sub,marginBottom:8,textTransform:'uppercase',letterSpacing:'0.06em'}}>📝 Notas de la semana</div>
+        <textarea
+          value={notesVal??''}
+          onChange={e=>setNotesVal(e.target.value)}
+          onBlur={saveNotes}
+          placeholder="Anotaciones sobre la dieta esta semana, restricciones, objetivos..."
+          style={{width:'100%',minHeight:80,fontSize:13,resize:'vertical',padding:'8px 10px',borderRadius:6,border:`1px solid ${colors.border}`,background:colors.inp,color:colors.txt,fontFamily:'inherit',boxSizing:'border-box'}}
+        />
+        <p style={{fontSize:11,color:colors.mut,margin:'4px 0 0'}}>Se guarda automáticamente al salir del campo</p>
+      </div>
     </div>
   )
 }
