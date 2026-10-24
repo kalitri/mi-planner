@@ -2,6 +2,7 @@ import { useState, useEffect, useContext, createContext } from 'react'
 import Head from 'next/head'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../components/AuthGuard'
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ResponsiveContainer } from 'recharts'
 
 const G = { 50:'#EAF3DE',100:'#C0DD97',200:'#97C459',400:'#639922',600:'#3B6D11',800:'#27500A',900:'#173404' }
 const COMIDAS = ['Desayuno','Almuerzo','Merienda','Cena']
@@ -88,6 +89,7 @@ const NAV = [
   { id:'bloodbowl',  emoji:'🏈', label:'Blood Bowl', short:'BB'     },
   { id:'futbol',     emoji:'⚽', label:'Fútbol',     short:'Fútbol' },
   { id:'workout',    emoji:'💪', label:'Workout',    short:'Work'   },
+  { id:'salud',      emoji:'⚖️', label:'Salud',      short:'Salud'  },
   { id:'quedadas',   emoji:'👥', label:'Quedadas',   short:'Queds'  },
   { id:'menu',       emoji:'🥗', label:'Menú',       short:'Menú'   },
   { id:'finanzas',   emoji:'💰', label:'Finanzas',   short:'€€'     },
@@ -99,7 +101,7 @@ const NAV = [
 export default function Home() {
   const { user } = useAuth()
   const [view, setView]       = useState('hoy')
-  const [data, setData]       = useState({ tareas:[], eventos:[], quedadas:[], menu:{}, gastos:[] })
+  const [data, setData]       = useState({ tareas:[], eventos:[], quedadas:[], menu:{}, gastos:[], metricas:[], bodyGoal:null })
   const [modal, setModal]     = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError]     = useState(null)
@@ -120,7 +122,8 @@ export default function Home() {
       .on('postgres_changes',{event:'*',schema:'public',table:'dv_events', filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
       .on('postgres_changes',{event:'*',schema:'public',table:'dv_habits', filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
       .on('postgres_changes',{event:'*',schema:'public',table:'dv_meals',  filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
-      .on('postgres_changes',{event:'*',schema:'public',table:'dv_gastos', filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
+      .on('postgres_changes',{event:'*',schema:'public',table:'dv_gastos',        filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
+      .on('postgres_changes',{event:'*',schema:'public',table:'dv_body_metrics',  filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
       .subscribe()
     return ()=>supabase.removeChannel(ch)
   },[user?.id])
@@ -131,16 +134,18 @@ export default function Home() {
   const cargarTodo = async (silent=false) => {
     try {
       if (!silent) setLoading(true)
-      const [t,e,q,m,g] = await Promise.all([
+      const [t,e,q,m,g,met,bgoal] = await Promise.all([
         supabase.from('dv_tasks').select('*').eq('user_id',user.id).order('created_at'),
         supabase.from('dv_events').select('*').eq('user_id',user.id).order('date'),
         supabase.from('dv_habits').select('*').eq('user_id',user.id).order('created_at'),
         supabase.from('dv_meals').select('*').eq('user_id',user.id),
         supabase.from('dv_gastos').select('*').eq('user_id',user.id).order('date'),
+        supabase.from('dv_body_metrics').select('*').eq('user_id',user.id).order('date'),
+        supabase.from('dv_body_goals').select('*').eq('user_id',user.id).maybeSingle(),
       ])
       const menuObj={}
       m.data?.forEach(r=>{ menuObj[r.date]={ Desayuno:r.desayuno||'', Almuerzo:r.almuerzo||'', Merienda:r.merienda||'', Cena:r.cena||'' } })
-      setData({ tareas:t.data||[], eventos:[...(e.data||[]).map(ev=>({...ev,categoria:ev.type||'general'})),...generarRecurrentes()], quedadas:q.data||[], menu:menuObj, gastos:g.data||[] })
+      setData({ tareas:t.data||[], eventos:[...(e.data||[]).map(ev=>({...ev,categoria:ev.type||'general'})),...generarRecurrentes()], quedadas:q.data||[], menu:menuObj, gastos:g.data||[], metricas:met.data||[], bodyGoal:bgoal.data||null })
     } catch { if(!silent) setError('Error al conectar con la base de datos') }
     finally { if(!silent) setLoading(false) }
   }
@@ -230,6 +235,33 @@ export default function Home() {
     setData(d=>({...d,gastos:d.gastos.filter(g=>g.id!==id)})); toast('Gasto eliminado'); setCD(null)
   }})
 
+  const saveMetrica = async form => {
+    const uid=user?.id
+    const db={date:form.date,weight:parseFloat(form.weight),body_fat:form.body_fat?parseFloat(form.body_fat):null,muscle_mass:form.muscle_mass?parseFloat(form.muscle_mass):null,water:form.water?parseFloat(form.water):null,visceral_fat:form.visceral_fat?parseInt(form.visceral_fat):null,bone_mass:form.bone_mass?parseFloat(form.bone_mass):null,bmi:form.bmi?parseFloat(form.bmi):null,notes:form.notes||null,user_id:uid}
+    if (form.id) {
+      const {data:u,error}=await supabase.from('dv_body_metrics').update(db).eq('id',form.id).eq('user_id',uid).select().single()
+      if(error) throw new Error(error.message)
+      if(u) setData(d=>({...d,metricas:d.metricas.map(m=>m.id===form.id?u:m)}))
+    } else {
+      const {data:n,error}=await supabase.from('dv_body_metrics').insert(db).select().single()
+      if(error) throw new Error(error.message)
+      if(n) setData(d=>({...d,metricas:[...d.metricas,n].sort((a,b)=>a.date.localeCompare(b.date))}))
+    }
+    toast('Medición guardada ✓')
+  }
+  const deleteMetrica = id => setCD({ message:'¿Eliminar esta medición?', onConfirm: async()=>{
+    await supabase.from('dv_body_metrics').delete().eq('id',id).eq('user_id',user.id)
+    setData(d=>({...d,metricas:d.metricas.filter(m=>m.id!==id)})); toast('Medición eliminada'); setCD(null)
+  }})
+  const saveBodyGoal = async form => {
+    const uid=user?.id
+    const db={target_weight:form.target_weight?parseFloat(form.target_weight):null,height_cm:form.height_cm?parseFloat(form.height_cm):null,user_id:uid,updated_at:new Date().toISOString()}
+    const {data:r,error}=await supabase.from('dv_body_goals').upsert(db,{onConflict:'user_id'}).select().single()
+    if(error) throw new Error(error.message)
+    if(r) setData(d=>({...d,bodyGoal:r}))
+    toast('Meta guardada ✓')
+  }
+
   const setMeal = async (date,comida,valor,silent=false) => {
     setData(d=>({...d,menu:{...d.menu,[date]:{...(d.menu[date]||{}),[comida]:valor}}}))
     await supabase.from('dv_meals').upsert({date,user_id:user.id,[COMIDAS_COL[comida]]:valor||null},{onConflict:'date,user_id'})
@@ -307,6 +339,7 @@ export default function Home() {
           {view==='finanzas'   && <FinanzasView    data={data} T={T} setModal={setModal} deleteGasto={deleteGasto}/>}
           {view==='stats'      && <StatsView       data={data} T={T}/>}
           {view==='buscar'     && <BuscarView      data={data} setModal={setModal}/>}
+          {view==='salud'      && <SaludView       data={data} T={T} setModal={setModal} deleteMetrica={deleteMetrica}/>}
         </main>
       </div>
 
@@ -330,7 +363,7 @@ export default function Home() {
       {/* MODAL */}
       {modal && (
         <div onClick={e=>e.target===e.currentTarget&&setModal(null)} style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.5)',display:'flex',alignItems:isMobile?'flex-end':'center',justifyContent:'center',zIndex:1000}}>
-          <FormModal modal={modal} close={()=>setModal(null)} saveEvento={saveEvento} saveQuedada={saveQuedada} saveGasto={saveGasto} isMobile={isMobile}/>
+          <FormModal modal={modal} close={()=>setModal(null)} saveEvento={saveEvento} saveQuedada={saveQuedada} saveGasto={saveGasto} saveMetrica={saveMetrica} saveBodyGoal={saveBodyGoal} isMobile={isMobile}/>
         </div>
       )}
 
@@ -1048,10 +1081,203 @@ function BuscarView({ data, setModal }) {
   )
 }
 
-// ── FormModal ─────────────────────────────────────────────────────────────────
-function FormModal({ modal, close, saveEvento, saveQuedada, saveGasto, isMobile }) {
+// ── Salud ─────────────────────────────────────────────────────────────────────
+function SaludView({ data, T, setModal, deleteMetrica }) {
   const dark=useDark(); const colors=th(dark)
-  const isEdit=!!modal.edit, isEvento=modal.type==='evento', isGasto=modal.type==='gasto', T=todayISO()
+  const [rango, setRango]         = useState('1M')
+  const [metricaKey, setMetricaKey] = useState('weight')
+
+  const METRICAS = {
+    weight:      { label:'Peso',      unit:'kg', color:'#639922', decimals:1 },
+    body_fat:    { label:'% Grasa',   unit:'%',  color:'#dc2626', decimals:1 },
+    muscle_mass: { label:'% Músculo', unit:'%',  color:'#1d4ed8', decimals:1 },
+    water:       { label:'% Agua',    unit:'%',  color:'#0891b2', decimals:1 },
+    bmi:         { label:'IMC',       unit:'',   color:'#7c3aed', decimals:1 },
+  }
+  const RANGOS = { '7D':7, '1M':30, '3M':90, '1A':365 }
+
+  const todas   = data.metricas || []
+  const cutoff  = new Date(T); cutoff.setDate(cutoff.getDate() - RANGOS[rango])
+  const cutoffStr = toISO(cutoff)
+  const filtradas = todas.filter(m => m.date >= cutoffStr)
+
+  const conMedia = filtradas.map((point, i) => {
+    const ventana = filtradas.slice(Math.max(0, i-6), i+1)
+    const vals    = ventana.map(p => p[metricaKey]).filter(v => v != null)
+    const avg     = vals.length > 0 ? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length*10)/10 : null
+    return { ...point, _avg: avg }
+  })
+
+  const ultima         = todas.length > 0 ? todas[todas.length-1] : null
+  const anterior       = todas.length > 1 ? todas[todas.length-2] : null
+  const tendencia      = ultima?.weight && anterior?.weight ? Math.round((ultima.weight - anterior.weight)*100)/100 : null
+  const meta           = data.bodyGoal?.target_weight ? parseFloat(data.bodyGoal.target_weight) : null
+  const distMeta       = ultima?.weight && meta != null ? Math.round((parseFloat(ultima.weight) - meta)*10)/10 : null
+  const m              = METRICAS[metricaKey]
+
+  return (
+    <div style={{maxWidth:700}}>
+      {/* Header */}
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:'1.5rem',flexWrap:'wrap',gap:12}}>
+        <div>
+          <h1 style={{fontSize:26,fontWeight:600,color:colors.txt}}>⚖️ Salud</h1>
+          <p style={{color:colors.mut,fontSize:14,marginTop:4}}>Seguimiento corporal</p>
+        </div>
+        <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+          <button onClick={()=>setModal({type:'bodygoal',edit:data.bodyGoal||{}})} style={btnSec(dark)}>🎯 Meta</button>
+          <button onClick={()=>setModal({type:'metrica',defaultDate:T})} style={btnPrimary}>+ Medición</button>
+        </div>
+      </div>
+
+      {/* Resumen */}
+      <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:12,marginBottom:'1.5rem'}}>
+        <div style={{...cardStyle(dark),textAlign:'center'}}>
+          <div style={{fontSize:11,color:colors.mut,fontWeight:600,marginBottom:6}}>PESO ACTUAL</div>
+          <div style={{fontSize:26,fontWeight:700,color:colors.txt}}>{ultima?.weight ? `${parseFloat(ultima.weight).toFixed(1)} kg` : '-'}</div>
+          {ultima?.date && <div style={{fontSize:11,color:colors.mut,marginTop:4}}>{fmtShort(ultima.date)}</div>}
+        </div>
+        <div style={{...cardStyle(dark),textAlign:'center'}}>
+          <div style={{fontSize:11,color:colors.mut,fontWeight:600,marginBottom:6}}>TENDENCIA</div>
+          <div style={{fontSize:22,fontWeight:700,color:tendencia==null?colors.txt:tendencia>0?'#dc2626':'#16a34a'}}>
+            {tendencia==null?'-':`${tendencia>0?'+':''}${tendencia} kg`}
+          </div>
+          <div style={{fontSize:11,color:colors.mut,marginTop:4}}>vs medición anterior</div>
+        </div>
+        <div style={{...cardStyle(dark),textAlign:'center'}}>
+          <div style={{fontSize:11,color:colors.mut,fontWeight:600,marginBottom:6}}>META</div>
+          <div style={{fontSize:22,fontWeight:700,color:distMeta==null?colors.mut:Math.abs(distMeta)<0.5?'#16a34a':colors.txt}}>
+            {meta != null ? `${meta} kg` : <span style={{fontSize:14,color:colors.mut}}>Sin fijar</span>}
+          </div>
+          {distMeta!=null && <div style={{fontSize:11,color:colors.mut,marginTop:4}}>{distMeta>0?`faltan ${distMeta} kg`:`excedida ${Math.abs(distMeta)} kg`}</div>}
+        </div>
+      </div>
+
+      {/* Barra de progreso hacia meta */}
+      {meta != null && ultima?.weight && (
+        <div style={{...cardStyle(dark),marginBottom:'1.5rem'}}>
+          <div style={{display:'flex',justifyContent:'space-between',fontSize:12,color:colors.mut,marginBottom:8}}>
+            <span>Progreso hacia la meta</span>
+            <span>{parseFloat(ultima.weight).toFixed(1)} kg → {meta} kg</span>
+          </div>
+          {(() => {
+            const inicio  = todas.length > 0 ? parseFloat(todas[0].weight) : parseFloat(ultima.weight)
+            const actual  = parseFloat(ultima.weight)
+            const total   = Math.abs(inicio - meta)
+            const hecho   = Math.abs(inicio - actual)
+            const pct     = total > 0 ? Math.min(100, Math.round(hecho/total*100)) : 100
+            const ok      = (meta < inicio && actual <= inicio) || (meta >= inicio && actual >= inicio)
+            return (
+              <div>
+                <div style={{height:10,borderRadius:5,background:colors.border,overflow:'hidden'}}>
+                  <div style={{height:'100%',width:`${pct}%`,background:ok?G[400]:'#dc2626',borderRadius:5,transition:'width 0.4s'}}/>
+                </div>
+                <div style={{fontSize:12,color:colors.sub,marginTop:6,textAlign:'right'}}>{pct}%</div>
+              </div>
+            )
+          })()}
+        </div>
+      )}
+
+      {/* Gráfica */}
+      {todas.length > 0 && (
+        <div style={{...cardStyle(dark),marginBottom:'1.5rem'}}>
+          {/* Selector de métrica */}
+          <div style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:12}}>
+            {Object.entries(METRICAS).map(([k,v]) => {
+              const hasData = todas.some(x => x[k] != null)
+              return (
+                <button key={k} onClick={()=>setMetricaKey(k)} style={{
+                  padding:'4px 12px',borderRadius:20,cursor:'pointer',fontSize:12,fontWeight:metricaKey===k?600:400,
+                  border:`2px solid ${metricaKey===k?v.color:'transparent'}`,
+                  background:metricaKey===k?v.color+'22':colors.border,
+                  color:metricaKey===k?v.color:colors.mut,
+                  opacity:hasData?1:0.4
+                }}>
+                  {v.label}
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Selector de rango */}
+          <div style={{display:'flex',gap:6,marginBottom:16}}>
+            {Object.keys(RANGOS).map(r => (
+              <button key={r} onClick={()=>setRango(r)} style={{
+                padding:'4px 12px',borderRadius:6,border:'none',cursor:'pointer',fontSize:12,fontWeight:rango===r?600:400,
+                background:rango===r?G[600]:colors.border,
+                color:rango===r?'white':colors.mut,
+              }}>
+                {r}
+              </button>
+            ))}
+          </div>
+
+          {filtradas.length < 2 ? (
+            <div style={{padding:'2rem',textAlign:'center',color:colors.mut,fontSize:13}}>
+              Añade más mediciones para ver la evolución en este rango
+            </div>
+          ) : (
+            <ResponsiveContainer width="100%" height={230}>
+              <LineChart data={conMedia} margin={{top:5,right:10,left:-10,bottom:5}}>
+                <CartesianGrid strokeDasharray="3 3" stroke={dark?'#2d4030':'#e5f0d8'}/>
+                <XAxis dataKey="date" tick={{fontSize:10,fill:colors.mut}}
+                  tickFormatter={d=>{ const dt=new Date(d+'T12:00:00'); return `${dt.getDate()}/${dt.getMonth()+1}` }}/>
+                <YAxis tick={{fontSize:10,fill:colors.mut}} domain={['auto','auto']} unit={m.unit}/>
+                <Tooltip
+                  contentStyle={{background:colors.card,border:`1px solid ${colors.border}`,borderRadius:8,fontSize:12,padding:'6px 10px'}}
+                  labelFormatter={d=>fmtShort(d)}
+                  formatter={(v,name)=>[v!=null?`${parseFloat(v).toFixed(m.decimals)}${m.unit}`:'-', name==='_avg'?'Media 7d':m.label]}
+                />
+                <Line type="monotone" dataKey={metricaKey} stroke={m.color} strokeWidth={2} dot={{r:3,fill:m.color,strokeWidth:0}} connectNulls name={m.label}/>
+                {filtradas.length >= 3 && <Line type="monotone" dataKey="_avg" stroke={m.color} strokeWidth={1.5} strokeDasharray="5 3" dot={false} connectNulls name="Media 7d"/>}
+                {metricaKey==='weight' && meta != null && (
+                  <ReferenceLine y={meta} stroke="#16a34a" strokeDasharray="6 3"
+                    label={{value:`Meta ${meta} kg`,fill:'#16a34a',fontSize:10,position:'insideTopRight'}}/>
+                )}
+              </LineChart>
+            </ResponsiveContainer>
+          )}
+        </div>
+      )}
+
+      {/* Empty state */}
+      {todas.length === 0 && <EmptyState icon="⚖️" text="Sin mediciones aún — añade la primera con el botón de arriba"/>}
+
+      {/* Historial */}
+      {todas.length > 0 && (
+        <div>
+          <div style={{fontSize:13,fontWeight:600,color:colors.sub,marginBottom:10,textTransform:'uppercase',letterSpacing:'0.06em'}}>Historial</div>
+          {[...todas].reverse().map(med => (
+            <div key={med.id} style={{...cardStyle(dark),marginBottom:8,display:'flex',alignItems:'center',gap:12}}>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}}>
+                  <span style={{fontSize:15,fontWeight:600,color:colors.txt}}>{parseFloat(med.weight).toFixed(1)} kg</span>
+                  {med.body_fat    != null && <span style={{fontSize:12,color:colors.mut}}>Grasa {med.body_fat}%</span>}
+                  {med.muscle_mass != null && <span style={{fontSize:12,color:colors.mut}}>Músculo {med.muscle_mass}%</span>}
+                  {med.water       != null && <span style={{fontSize:12,color:colors.mut}}>Agua {med.water}%</span>}
+                  {med.bmi         != null && <span style={{fontSize:12,color:colors.mut}}>IMC {med.bmi}</span>}
+                  {med.visceral_fat!= null && <span style={{fontSize:12,color:colors.mut}}>Visceral {med.visceral_fat}</span>}
+                </div>
+                <div style={{fontSize:12,color:colors.mut,marginTop:2}}>{fmtFull(med.date)}{med.notes&&` · ${med.notes}`}</div>
+              </div>
+              <div style={{display:'flex',gap:4,flexShrink:0}}>
+                <IBtn onClick={()=>setModal({type:'metrica',edit:med})}>✏️</IBtn>
+                <IBtn onClick={()=>deleteMetrica(med.id)} red>🗑️</IBtn>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── FormModal ─────────────────────────────────────────────────────────────────
+function FormModal({ modal, close, saveEvento, saveQuedada, saveGasto, saveMetrica, saveBodyGoal, isMobile }) {
+  const dark=useDark(); const colors=th(dark)
+  const isEdit=!!modal.edit, isEvento=modal.type==='evento', isGasto=modal.type==='gasto'
+  const isMetrica=modal.type==='metrica', isBodyGoal=modal.type==='bodygoal'
+  const T=todayISO()
   const [form, setForm]=useState(
     modal.edit ? {...modal.edit} : {
       title:'',date:modal.defaultDate||T,time:'',place:'',notes:'',
@@ -1067,7 +1293,12 @@ function FormModal({ modal, close, saveEvento, saveQuedada, saveGasto, isMobile 
   const submit=async()=>{
     setSaving(true); setSaveError(null)
     try {
-      if(isGasto){
+      if(isMetrica){
+        if(!form.weight)return setSaving(false)
+        await saveMetrica({...form})
+      } else if(isBodyGoal){
+        await saveBodyGoal({...form})
+      } else if(isGasto){
         if(!form.description?.trim())return setSaving(false)
         const gp={description:form.description,amount:form.amount,category:form.category||'otros',date:form.date,notes:form.notes||null}
         if(form.id)gp.id=form.id
@@ -1083,7 +1314,7 @@ function FormModal({ modal, close, saveEvento, saveQuedada, saveGasto, isMobile 
     finally{ setSaving(false) }
   }
 
-  const tipoLabel=isGasto?'gasto':isEvento?'evento':'quedada'
+  const tipoLabel=isMetrica?'medición':isBodyGoal?'meta':isGasto?'gasto':isEvento?'evento':'quedada'
 
   return (
     <div style={{background:colors.card,borderRadius:isMobile?'16px 16px 0 0':16,padding:'1.5rem',width:isMobile?'100%':420,maxWidth:isMobile?'100%':'95vw',border:`1px solid ${colors.border}`,maxHeight:'90vh',overflowY:'auto'}}>
@@ -1092,7 +1323,33 @@ function FormModal({ modal, close, saveEvento, saveQuedada, saveGasto, isMobile 
         <button onClick={close} style={{border:'none',background:'none',cursor:'pointer',fontSize:22,color:colors.mut,lineHeight:1}}>×</button>
       </div>
 
-      {isGasto ? (<>
+      {isMetrica ? (<>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+          <FF label="Fecha *"><input type="date" value={form.date||T} onChange={e=>set('date',e.target.value)} style={{width:'100%'}}/></FF>
+          <FF label="Peso (kg) *"><input type="number" step="0.1" min="20" max="400" autoFocus value={form.weight||''} onChange={e=>set('weight',e.target.value)} placeholder="70.5" style={{width:'100%'}}/></FF>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+          <FF label="% Grasa"><input type="number" step="0.1" value={form.body_fat||''} onChange={e=>set('body_fat',e.target.value)} placeholder="20.0" style={{width:'100%'}}/></FF>
+          <FF label="% Músculo"><input type="number" step="0.1" value={form.muscle_mass||''} onChange={e=>set('muscle_mass',e.target.value)} placeholder="35.0" style={{width:'100%'}}/></FF>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+          <FF label="% Agua"><input type="number" step="0.1" value={form.water||''} onChange={e=>set('water',e.target.value)} placeholder="55.0" style={{width:'100%'}}/></FF>
+          <FF label="Grasa visceral"><input type="number" step="1" min="1" max="30" value={form.visceral_fat||''} onChange={e=>set('visceral_fat',e.target.value)} placeholder="8" style={{width:'100%'}}/></FF>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+          <FF label="Masa ósea (kg)"><input type="number" step="0.01" value={form.bone_mass||''} onChange={e=>set('bone_mass',e.target.value)} placeholder="3.2" style={{width:'100%'}}/></FF>
+          <FF label="IMC"><input type="number" step="0.1" value={form.bmi||''} onChange={e=>set('bmi',e.target.value)} placeholder="22.5" style={{width:'100%'}}/></FF>
+        </div>
+        <FF label="Notas"><textarea value={form.notes||''} onChange={e=>set('notes',e.target.value)} placeholder="Notas opcionales..." style={{width:'100%',minHeight:50}}/></FF>
+      </>) : isBodyGoal ? (<>
+        <FF label="Peso objetivo (kg)">
+          <input type="number" step="0.1" min="30" max="250" autoFocus value={form.target_weight||''} onChange={e=>set('target_weight',e.target.value)} placeholder="70.0" style={{width:'100%'}}/>
+        </FF>
+        <FF label="Altura (cm)">
+          <input type="number" step="1" min="100" max="250" value={form.height_cm||''} onChange={e=>set('height_cm',e.target.value)} placeholder="175" style={{width:'100%'}}/>
+        </FF>
+        <p style={{fontSize:12,color:colors.mut,margin:0}}>La altura se usa para calcular el IMC automáticamente en el futuro.</p>
+      </>) : isGasto ? (<>
         <FF label="Descripción *">
           <input value={form.description||''} onChange={e=>set('description',e.target.value)} placeholder="Ej: Supermercado Mercadona" style={{width:'100%'}} onKeyDown={e=>e.key==='Enter'&&submit()}/>
         </FF>
