@@ -13,10 +13,11 @@ import BottomNav from '../components/nav/BottomNav'
 import MobileTabBar from '../components/nav/MobileTabBar'
 
 // Agenda
-import HoyTab       from '../components/blocks/agenda/HoyTab'
-import CalendarioTab from '../components/blocks/agenda/CalendarioTab'
-import QuedadasTab  from '../components/blocks/agenda/QuedadasTab'
-import TorneosTab   from '../components/blocks/agenda/TorneosTab'
+import HoyTab        from '../components/blocks/agenda/HoyTab'
+import CalendarioTab  from '../components/blocks/agenda/CalendarioTab'
+import QuedadasTab    from '../components/blocks/agenda/QuedadasTab'
+import BloodBowlTab   from '../components/blocks/agenda/BloodBowlTab'
+import FutbolTab      from '../components/blocks/agenda/FutbolTab'
 
 // Finanzas
 import ResumenTab      from '../components/blocks/finanzas/ResumenTab'
@@ -48,7 +49,7 @@ export default function Home() {
   const [showStats,   setShowStats]   = useState(false)
   const [showSearch,  setShowSearch]  = useState(false)
 
-  const [data, setData]       = useState({ tareas:[], eventos:[], quedadas:[], menu:{}, weekNotes:{}, menuDone:{}, gastos:[], metricas:[], bodyGoal:null, workouts:[], dietPrefs:null, analyses:[] })
+  const [data, setData]       = useState({ tareas:[], eventos:[], quedadas:[], menu:{}, weekNotes:{}, menuDone:{}, gastos:[], metricas:[], bodyGoal:null, workouts:[], dietPrefs:null, analyses:[], bbTournaments:[] })
   const [modal, setModal]     = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError]     = useState(null)
@@ -85,7 +86,8 @@ export default function Home() {
       .on('postgres_changes',{event:'*',schema:'public',table:'dv_meals',         filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
       .on('postgres_changes',{event:'*',schema:'public',table:'dv_gastos',        filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
       .on('postgres_changes',{event:'*',schema:'public',table:'dv_body_metrics',  filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
-      .on('postgres_changes',{event:'*',schema:'public',table:'dv_workouts',      filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
+      .on('postgres_changes',{event:'*',schema:'public',table:'dv_workouts',        filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
+      .on('postgres_changes',{event:'*',schema:'public',table:'dv_bb_tournaments',  filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
       .subscribe()
     return ()=>supabase.removeChannel(ch)
   },[user?.id])
@@ -105,7 +107,7 @@ export default function Home() {
   const cargarTodo = async (silent=false) => {
     try {
       if (!silent) setLoading(true)
-      const [t,e,q,m,g,met,bgoal,wo,dp,an] = await Promise.all([
+      const [t,e,q,m,g,met,bgoal,wo,dp,an,bbt] = await Promise.all([
         supabase.from('dv_tasks').select('*').eq('user_id',user.id).order('created_at'),
         supabase.from('dv_events').select('*').eq('user_id',user.id).order('date'),
         supabase.from('dv_habits').select('*').eq('user_id',user.id).order('created_at'),
@@ -116,6 +118,7 @@ export default function Home() {
         supabase.from('dv_workouts').select('*').eq('user_id',user.id).order('date'),
         supabase.from('dv_diet_prefs').select('*').eq('user_id',user.id).maybeSingle(),
         supabase.from('dv_analyses').select('*').eq('user_id',user.id).order('created_at',{ascending:false}),
+        supabase.from('dv_bb_tournaments').select('*').eq('user_id',user.id).order('date'),
       ])
       const menuObj={}, weekNotesObj={}, menuDoneObj={}
       m.data?.forEach(r=>{
@@ -123,7 +126,7 @@ export default function Home() {
         menuDoneObj[r.date]={ Desayuno:!!r.desayuno_done, Almuerzo:!!r.almuerzo_done, Merienda:!!r.merienda_done, Cena:!!r.cena_done }
         if(r.week_notes) weekNotesObj[r.date]=r.week_notes
       })
-      setData({ tareas:t.data||[], eventos:[...(e.data||[]).map(ev=>({...ev,categoria:ev.type||'general'})),...generarRecurrentes()], quedadas:q.data||[], menu:menuObj, weekNotes:weekNotesObj, menuDone:menuDoneObj, gastos:g.data||[], metricas:met.data||[], bodyGoal:bgoal.data||null, workouts:wo.data||[], dietPrefs:dp.data||null, analyses:an.data||[] })
+      setData({ tareas:t.data||[], eventos:[...(e.data||[]).map(ev=>({...ev,categoria:ev.type||'general'})),...generarRecurrentes()], quedadas:q.data||[], menu:menuObj, weekNotes:weekNotesObj, menuDone:menuDoneObj, gastos:g.data||[], metricas:met.data||[], bodyGoal:bgoal.data||null, workouts:wo.data||[], dietPrefs:dp.data||null, analyses:an.data||[], bbTournaments:bbt.data||[] })
     } catch { if(!silent) setError('Error al conectar con la base de datos') }
     finally { if(!silent) setLoading(false) }
   }
@@ -279,6 +282,30 @@ export default function Home() {
     setData(d=>({...d,workouts:d.workouts.filter(w=>w.id!==id)})); toast('Entrenamiento eliminado'); setCD(null)
   }})
 
+  const saveBBTournament = async form => {
+    const uid=user?.id
+    const db={name:form.name,date:form.date,location:form.location||null,race:form.race||null,registered:!!form.registered,paid:!!form.paid,notes:form.notes||null,user_id:uid}
+    if(form.id){
+      const {data:u,error}=await supabase.from('dv_bb_tournaments').update(db).eq('id',form.id).eq('user_id',uid).select().single()
+      if(error) throw new Error(error.message)
+      if(u) setData(d=>({...d,bbTournaments:d.bbTournaments.map(t=>t.id===form.id?u:t)}))
+    } else {
+      const {data:n,error}=await supabase.from('dv_bb_tournaments').insert(db).select().single()
+      if(error) throw new Error(error.message)
+      if(n) setData(d=>({...d,bbTournaments:[...d.bbTournaments,n].sort((a,b)=>a.date.localeCompare(b.date))}))
+    }
+    toast('Torneo guardado ✓')
+  }
+  const toggleBBField = async (id,field,currentValue) => {
+    const newValue=!currentValue
+    setData(d=>({...d,bbTournaments:d.bbTournaments.map(t=>t.id===id?{...t,[field]:newValue}:t)}))
+    await supabase.from('dv_bb_tournaments').update({[field]:newValue}).eq('id',id).eq('user_id',user.id)
+  }
+  const deleteBBTournament = id => setCD({ message:'¿Eliminar este torneo?', onConfirm: async()=>{
+    await supabase.from('dv_bb_tournaments').delete().eq('id',id).eq('user_id',user.id)
+    setData(d=>({...d,bbTournaments:d.bbTournaments.filter(t=>t.id!==id)})); toast('Torneo eliminado'); setCD(null)
+  }})
+
   const setMeal = async (date,comida,valor,silent=false) => {
     const COMIDAS_COL = { Desayuno:'desayuno',Almuerzo:'almuerzo',Merienda:'merienda',Cena:'cena' }
     setData(d=>({...d,menu:{...d.menu,[date]:{...(d.menu[date]||{}),[comida]:valor}}}))
@@ -327,9 +354,10 @@ export default function Home() {
     const common = { data, T, setModal, isMobile }
     if (activeBlock === 'agenda') {
       if (activeTab === 'hoy')        return <HoyTab       {...common} addTask={addTask} toggleTask={toggleTask} deleteTask={deleteTask} moveTask={moveTask} deleteEvento={deleteEvento} deleteQuedada={deleteQuedada}/>
-      if (activeTab === 'calendario') return <CalendarioTab {...common} toggleEvento={toggleEvento} deleteEvento={deleteEvento} deleteQuedada={deleteQuedada}/>
+      if (activeTab === 'calendario') return <CalendarioTab {...common} toggleEvento={toggleEvento} deleteEvento={deleteEvento} deleteQuedada={deleteQuedada} deleteBBTournament={deleteBBTournament}/>
       if (activeTab === 'quedadas')   return <QuedadasTab  {...common} deleteQuedada={deleteQuedada} cycleStatus={cycleStatus}/>
-      if (activeTab === 'torneos')    return <TorneosTab   {...common} deleteEvento={deleteEvento}/>
+      if (activeTab === 'bloodbowl')  return <BloodBowlTab {...common} bbTournaments={data.bbTournaments||[]} toggleBBField={toggleBBField} deleteBBTournament={deleteBBTournament}/>
+      if (activeTab === 'futbol')     return <FutbolTab    {...common} deleteEvento={deleteEvento}/>
     }
     if (activeBlock === 'finanzas') {
       if (activeTab === 'resumen')      return <ResumenTab      data={data}/>
@@ -417,7 +445,7 @@ export default function Home() {
         {/* Modal */}
         {modal && (
           <div onClick={e=>e.target===e.currentTarget&&setModal(null)} style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.5)',display:'flex',alignItems:isMobile?'flex-end':'center',justifyContent:'center',zIndex:1000}}>
-            <FormModal modal={modal} close={()=>setModal(null)} saveEvento={saveEvento} saveQuedada={saveQuedada} saveGasto={saveGasto} saveMetrica={saveMetrica} saveBodyGoal={saveBodyGoal} saveWorkout={saveWorkout} isMobile={isMobile}/>
+            <FormModal modal={modal} close={()=>setModal(null)} saveEvento={saveEvento} saveQuedada={saveQuedada} saveGasto={saveGasto} saveMetrica={saveMetrica} saveBodyGoal={saveBodyGoal} saveWorkout={saveWorkout} saveBBTournament={saveBBTournament} isMobile={isMobile}/>
           </div>
         )}
 

@@ -4,13 +4,15 @@ import { G, CATEGORIAS, GASTO_CATS, WORKOUT_TIPOS } from '../../lib/constants'
 import { todayISO } from '../../lib/utils'
 import { FF } from './index'
 
-export default function FormModal({ modal, close, saveEvento, saveQuedada, saveGasto, saveMetrica, saveBodyGoal, saveWorkout, isMobile }) {
+export default function FormModal({ modal, close, saveEvento, saveQuedada, saveGasto, saveMetrica, saveBodyGoal, saveWorkout, saveBBTournament, isMobile }) {
   const dark=useDark(); const colors=th(dark)
   const isEdit=!!modal.edit, isEvento=modal.type==='evento', isGasto=modal.type==='gasto'
   const isMetrica=modal.type==='metrica', isBodyGoal=modal.type==='bodygoal', isWorkout=modal.type==='workout'
+  const isBBTorneo=modal.type==='bbtorneo'
   const T=todayISO()
   const [form, setForm]=useState(
     isWorkout ? (modal.edit ? modal.edit : {date:modal.defaultDate||T,started_at:'',tipo:'correr',distancia_km:'',duracion_min:'',kcal_activas:'',ritmo_medio_str:'',fc_media:'',fc_max:'',pasos:'',_zonas:{z1:'',z2:'',z3:'',z4:'',z5:''},_imageFile:null,notes:''})
+    : isBBTorneo ? (modal.edit ? {...modal.edit} : {name:'',date:modal.defaultDate||T,location:'',race:'',registered:false,paid:false,notes:''})
     : modal.edit ? {...modal.edit} : {
       title:'',date:modal.defaultDate||T,time:'',place:'',notes:'',
       people:'',status:'pendiente',
@@ -39,6 +41,9 @@ export default function FormModal({ modal, close, saveEvento, saveQuedada, saveG
         const gp={description:form.description,amount:form.amount,category:form.category||'otros',date:form.date,notes:form.notes||null}
         if(form.id)gp.id=form.id
         await saveGasto(gp)
+      } else if(isBBTorneo){
+        if(!form.name?.trim())return setSaving(false)
+        await saveBBTournament({...form})
       } else {
         if(!form.title.trim())return setSaving(false)
         const payload={title:form.title,date:form.date,time:form.time||null,place:form.place||null,notes:form.notes||null}
@@ -50,7 +55,7 @@ export default function FormModal({ modal, close, saveEvento, saveQuedada, saveG
     finally{ setSaving(false) }
   }
 
-  const tipoLabel=isWorkout?'entrenamiento':isMetrica?'medición':isBodyGoal?'meta':isGasto?'gasto':isEvento?'evento':'quedada'
+  const tipoLabel=isWorkout?'entrenamiento':isMetrica?'medición':isBodyGoal?'meta':isGasto?'gasto':isBBTorneo?'torneo BB':isEvento?'evento':'quedada'
 
   return (
     <div style={{background:colors.card,borderRadius:isMobile?'16px 16px 0 0':16,padding:'1.5rem',width:isMobile?'100%':420,maxWidth:isMobile?'100%':'95vw',border:`1px solid ${colors.border}`,maxHeight:'90vh',overflowY:'auto'}}>
@@ -141,6 +146,28 @@ export default function FormModal({ modal, close, saveEvento, saveQuedada, saveG
           <input type="number" step="1" min="100" max="250" value={form.height_cm||''} onChange={e=>set('height_cm',e.target.value)} placeholder="175" style={{width:'100%'}}/>
         </FF>
         <p style={{fontSize:12,color:colors.mut,margin:0}}>La altura se usa para calcular el IMC automáticamente en el futuro.</p>
+      </>) : isBBTorneo ? (<>
+        <FF label="Nombre del torneo *">
+          <input value={form.name||''} onChange={e=>set('name',e.target.value)} placeholder="Ej: III Copa de los Olvidados" style={{width:'100%'}} onKeyDown={e=>e.key==='Enter'&&submit()}/>
+        </FF>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+          <FF label="Fecha *"><input type="date" value={form.date||T} onChange={e=>set('date',e.target.value)} style={{width:'100%'}}/></FF>
+          <FF label="Lugar"><input value={form.location||''} onChange={e=>set('location',e.target.value)} placeholder="Ej: Barcelona" style={{width:'100%'}}/></FF>
+        </div>
+        <FF label="Raza">
+          <input value={form.race||''} onChange={e=>set('race',e.target.value)} placeholder="Ej: Skaven, Orcos, Humanos…" style={{width:'100%'}}/>
+        </FF>
+        <div style={{display:'flex',gap:20,marginTop:4,marginBottom:4}}>
+          <label style={{display:'flex',alignItems:'center',gap:8,cursor:'pointer',fontSize:14,color:colors.txt}}>
+            <input type="checkbox" checked={!!form.registered} onChange={e=>set('registered',e.target.checked)} style={{width:18,height:18,cursor:'pointer'}}/>
+            Apuntado
+          </label>
+          <label style={{display:'flex',alignItems:'center',gap:8,cursor:'pointer',fontSize:14,color:colors.txt}}>
+            <input type="checkbox" checked={!!form.paid} onChange={e=>set('paid',e.target.checked)} style={{width:18,height:18,cursor:'pointer'}}/>
+            Pagado
+          </label>
+        </div>
+        <FF label="Notas"><textarea value={form.notes||''} onChange={e=>set('notes',e.target.value)} placeholder="Notas opcionales..." style={{width:'100%',minHeight:60}}/></FF>
       </>) : isGasto ? (<>
         <FF label="Descripción *">
           <input value={form.description||''} onChange={e=>set('description',e.target.value)} placeholder="Ej: Supermercado Mercadona" style={{width:'100%'}} onKeyDown={e=>e.key==='Enter'&&submit()}/>

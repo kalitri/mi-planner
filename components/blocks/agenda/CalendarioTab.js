@@ -6,12 +6,13 @@ import { IBtn, Muted } from '../../shared'
 
 function dotColor(item) {
   const cat = item.categoria || 'general'
-  if (cat === 'bloodbowl' || cat === 'futbol') return CAL_DOT_COLORS.torneo
+  if (cat === 'bloodbowl') return CAL_DOT_COLORS.bloodbowl
+  if (cat === 'futbol') return CAL_DOT_COLORS.futbol
   if (item._tipo === 'quedada') return CAL_DOT_COLORS.quedada
   return CAL_DOT_COLORS.evento
 }
 
-export default function CalendarioTab({ data, T, setModal, isMobile, toggleEvento, deleteEvento, deleteQuedada }) {
+export default function CalendarioTab({ data, T, setModal, isMobile, toggleEvento, deleteEvento, deleteQuedada, deleteBBTournament }) {
   const dark=useDark(); const colors=th(dark)
   const hoy = new Date()
   const [mes, setMes]      = useState(hoy.getMonth())
@@ -34,10 +35,12 @@ export default function CalendarioTab({ data, T, setModal, isMobile, toggleEvent
     const evts=data.eventos.filter(e=>e.date===iso)
     const qs=data.quedadas.filter(q=>q.date===iso)
     const wos=(data.workouts||[]).filter(w=>w.date===iso)
+    const bbt=(data.bbTournaments||[]).filter(t=>t.date===iso)
     return [
       ...evts.map(e=>({...e,_tipo:'evento'})),
       ...qs.map(q=>({...q,_tipo:'quedada',categoria:'quedada'})),
       ...wos.map(w=>({...w,_tipo:'workout',categoria:'workout',title:(WORKOUT_TIPOS[w.tipo]||WORKOUT_TIPOS.otro).emoji+' '+(WORKOUT_TIPOS[w.tipo]||WORKOUT_TIPOS.otro).label})),
+      ...bbt.map(t=>({...t,_tipo:'bbtorneo',categoria:'bloodbowl',title:t.name})),
     ]
   }
 
@@ -56,9 +59,10 @@ export default function CalendarioTab({ data, T, setModal, isMobile, toggleEvent
             {/* Leyenda */}
             <div style={{display:'flex',gap:16,flexWrap:'wrap',marginBottom:14,paddingBottom:12,borderBottom:`1px solid ${colors.border}`}}>
               {[
-                { label:'Evento',  color: CAL_DOT_COLORS.evento },
-                { label:'Quedada', color: CAL_DOT_COLORS.quedada },
-                { label:'Torneo',  color: CAL_DOT_COLORS.torneo },
+                { label:'Evento',     color: CAL_DOT_COLORS.evento },
+                { label:'Quedada',    color: CAL_DOT_COLORS.quedada },
+                { label:'Blood Bowl', color: CAL_DOT_COLORS.bloodbowl },
+                { label:'Fútbol',     color: CAL_DOT_COLORS.futbol },
               ].map(l=>(
                 <span key={l.label} style={{display:'inline-flex',alignItems:'center',gap:6,fontSize:12}}>
                   <span style={{width:10,height:10,borderRadius:'50%',background:l.color,display:'inline-block',flexShrink:0}}/>
@@ -132,8 +136,8 @@ export default function CalendarioTab({ data, T, setModal, isMobile, toggleEvent
                   </div>
                   {!e.recurrente && (
                     <div style={{display:'flex',gap:2,flexShrink:0}}>
-                      <IBtn onClick={()=>setModal({type:e._tipo==='quedada'?'quedada':'evento',edit:e})}>✏️</IBtn>
-                      <IBtn onClick={()=>e._tipo==='quedada'?deleteQuedada(e.id):deleteEvento(e.id)} red>🗑️</IBtn>
+                      <IBtn onClick={()=>setModal({type:e._tipo==='quedada'?'quedada':e._tipo==='bbtorneo'?'bbtorneo':'evento',edit:e})}>✏️</IBtn>
+                      <IBtn onClick={()=>e._tipo==='quedada'?deleteQuedada(e.id):e._tipo==='bbtorneo'?deleteBBTournament(e.id):deleteEvento(e.id)} red>🗑️</IBtn>
                     </div>
                   )}
                 </div>
