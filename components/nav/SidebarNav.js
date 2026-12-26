@@ -2,9 +2,9 @@ import { useState } from 'react'
 import { G, BLOCKS } from '../../lib/constants'
 import { th } from '../../lib/theme'
 import { todayISO, fmtFull } from '../../lib/utils'
-import { CalendarIcon, WalletIcon, StarIcon, SearchIcon, BarChartIcon, SunIcon, MoonIcon, LogoutIcon } from './icons'
+import { CalendarIcon, WalletIcon, StarIcon, TrophyIcon, SearchIcon, BarChartIcon, SunIcon, MoonIcon, LogoutIcon } from './icons'
 
-const BLOCK_ICON = { agenda: CalendarIcon, finanzas: WalletIcon, upgrade: StarIcon }
+const BLOCK_ICON = { agenda: CalendarIcon, finanzas: WalletIcon, upgrade: StarIcon, objetivos: TrophyIcon }
 
 export default function SidebarNav({ activeBlock, activeTab, navigate, dark, toggleDark, user, onShowStats, onLogout }) {
   const colors = th(dark)

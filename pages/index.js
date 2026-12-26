@@ -31,6 +31,10 @@ import WorkoutTab from '../components/blocks/upgrade/WorkoutTab'
 import SaludTab   from '../components/blocks/upgrade/SaludTab'
 import HabitosTab from '../components/blocks/upgrade/HabitosTab'
 
+// Objetivos
+import ObjetivosTab from '../components/blocks/objetivos/ObjetivosTab'
+import LogrosTab    from '../components/blocks/objetivos/LogrosTab'
+
 // Shared & overlays
 import { LoadingScreen, ErrorScreen, ToastContainer, ConfirmModal } from '../components/shared'
 import FormModal   from '../components/shared/FormModal'
@@ -49,7 +53,7 @@ export default function Home() {
   const [showStats,   setShowStats]   = useState(false)
   const [showSearch,  setShowSearch]  = useState(false)
 
-  const [data, setData]       = useState({ tareas:[], eventos:[], quedadas:[], menu:{}, weekNotes:{}, menuDone:{}, gastos:[], metricas:[], bodyGoal:null, workouts:[], dietPrefs:null, analyses:[], bbTournaments:[] })
+  const [data, setData]       = useState({ tareas:[], eventos:[], quedadas:[], menu:{}, weekNotes:{}, menuDone:{}, gastos:[], metricas:[], bodyGoal:null, workouts:[], dietPrefs:null, analyses:[], bbTournaments:[], goals:[], achievements:[] })
   const [modal, setModal]     = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError]     = useState(null)
@@ -88,6 +92,8 @@ export default function Home() {
       .on('postgres_changes',{event:'*',schema:'public',table:'dv_body_metrics',  filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
       .on('postgres_changes',{event:'*',schema:'public',table:'dv_workouts',        filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
       .on('postgres_changes',{event:'*',schema:'public',table:'dv_bb_tournaments',  filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
+      .on('postgres_changes',{event:'*',schema:'public',table:'dv_goals',          filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
+      .on('postgres_changes',{event:'*',schema:'public',table:'dv_achievements',   filter:`user_id=eq.${user.id}`},()=>cargarTodo(true))
       .subscribe()
     return ()=>supabase.removeChannel(ch)
   },[user?.id])
@@ -107,7 +113,7 @@ export default function Home() {
   const cargarTodo = async (silent=false) => {
     try {
       if (!silent) setLoading(true)
-      const [t,e,q,m,g,met,bgoal,wo,dp,an,bbt] = await Promise.all([
+      const [t,e,q,m,g,met,bgoal,wo,dp,an,bbt,gl,ac] = await Promise.all([
         supabase.from('dv_tasks').select('*').eq('user_id',user.id).order('created_at'),
         supabase.from('dv_events').select('*').eq('user_id',user.id).order('date'),
         supabase.from('dv_habits').select('*').eq('user_id',user.id).order('created_at'),
@@ -119,6 +125,8 @@ export default function Home() {
         supabase.from('dv_diet_prefs').select('*').eq('user_id',user.id).maybeSingle(),
         supabase.from('dv_analyses').select('*').eq('user_id',user.id).order('created_at',{ascending:false}),
         supabase.from('dv_bb_tournaments').select('*').eq('user_id',user.id).order('date'),
+        supabase.from('dv_goals').select('*').eq('user_id',user.id).order('created_at'),
+        supabase.from('dv_achievements').select('*').eq('user_id',user.id).order('date',{ascending:false}),
       ])
       const menuObj={}, weekNotesObj={}, menuDoneObj={}
       m.data?.forEach(r=>{
@@ -126,7 +134,7 @@ export default function Home() {
         menuDoneObj[r.date]={ Desayuno:!!r.desayuno_done, Almuerzo:!!r.almuerzo_done, Merienda:!!r.merienda_done, Cena:!!r.cena_done }
         if(r.week_notes) weekNotesObj[r.date]=r.week_notes
       })
-      setData({ tareas:t.data||[], eventos:[...(e.data||[]).map(ev=>({...ev,categoria:ev.type||'general'})),...generarRecurrentes()], quedadas:q.data||[], menu:menuObj, weekNotes:weekNotesObj, menuDone:menuDoneObj, gastos:g.data||[], metricas:met.data||[], bodyGoal:bgoal.data||null, workouts:wo.data||[], dietPrefs:dp.data||null, analyses:an.data||[], bbTournaments:bbt.data||[] })
+      setData({ tareas:t.data||[], eventos:[...(e.data||[]).map(ev=>({...ev,categoria:ev.type||'general'})),...generarRecurrentes()], quedadas:q.data||[], menu:menuObj, weekNotes:weekNotesObj, menuDone:menuDoneObj, gastos:g.data||[], metricas:met.data||[], bodyGoal:bgoal.data||null, workouts:wo.data||[], dietPrefs:dp.data||null, analyses:an.data||[], bbTournaments:bbt.data||[], goals:gl.data||[], achievements:ac.data||[] })
     } catch { if(!silent) setError('Error al conectar con la base de datos') }
     finally { if(!silent) setLoading(false) }
   }
@@ -338,6 +346,61 @@ export default function Home() {
     await supabase.from('dv_analyses').delete().eq('id',id).eq('user_id',user.id)
     setData(d=>({...d,analyses:d.analyses.filter(a=>a.id!==id)})); toast('Análisis eliminado'); setCD(null)
   }})
+  const saveGoal = async form => {
+    const uid=user?.id
+    const db={
+      title:form.title, type:form.type||'normal', goal:parseFloat(form.goal)||0,
+      unit:form.unit||null, category:form.category||'otro', year:parseInt(form.year)||new Date().getFullYear(),
+      due_date:form.due_date||null, current:parseFloat(form.current)||0,
+      wins:parseInt(form.wins)||0, draws:parseInt(form.draws)||0, losses:parseInt(form.losses)||0,
+      status:form.status||'en_progreso'
+    }
+    if(form.id){
+      const {data:u,error}=await supabase.from('dv_goals').update({...db,user_id:uid}).eq('id',form.id).eq('user_id',uid).select().single()
+      if(error) throw new Error(error.message)
+      if(u) setData(d=>({...d,goals:d.goals.map(g=>g.id===form.id?u:g)}))
+    } else {
+      const {data:n,error}=await supabase.from('dv_goals').insert({...db,user_id:uid}).select().single()
+      if(error) throw new Error(error.message)
+      if(n) setData(d=>({...d,goals:[...d.goals,n]}))
+    }
+    toast('Objetivo guardado ✓')
+  }
+  const deleteGoal = async id => {
+    await supabase.from('dv_goals').delete().eq('id',id).eq('user_id',user.id)
+    setData(d=>({...d,goals:d.goals.filter(g=>g.id!==id)}))
+    toast('Objetivo eliminado')
+  }
+  const markGoalDone = async goal => {
+    const uid=user?.id
+    await supabase.from('dv_goals').update({status:'conseguido'}).eq('id',goal.id).eq('user_id',uid)
+    setData(d=>({...d,goals:d.goals.map(g=>g.id===goal.id?{...g,status:'conseguido'}:g)}))
+    toast('¡Objetivo conseguido! 🏆')
+  }
+  const saveAchievement = async form => {
+    const uid=user?.id
+    if(!form.id && form.goal_id){
+      const already=data.achievements.find(a=>a.goal_id===form.goal_id)
+      if(already){ toast('Ya existe un logro para este objetivo'); return }
+    }
+    const db={title:form.title,date:form.date,category:form.category||'otro',note:form.note||null,goal_id:form.goal_id||null}
+    if(form.id){
+      const {data:u,error}=await supabase.from('dv_achievements').update({...db,user_id:uid}).eq('id',form.id).eq('user_id',uid).select().single()
+      if(error) throw new Error(error.message)
+      if(u) setData(d=>({...d,achievements:d.achievements.map(a=>a.id===form.id?u:a)}))
+    } else {
+      const {data:n,error}=await supabase.from('dv_achievements').insert({...db,user_id:uid}).select().single()
+      if(error) throw new Error(error.message)
+      if(n) setData(d=>({...d,achievements:[n,...d.achievements]}))
+    }
+    toast('Logro guardado ✓')
+  }
+  const deleteAchievement = async id => {
+    await supabase.from('dv_achievements').delete().eq('id',id).eq('user_id',user.id)
+    setData(d=>({...d,achievements:d.achievements.filter(a=>a.id!==id)}))
+    toast('Logro eliminado')
+  }
+
   const handleLogout = async ()=>{ await supabase.auth.signOut() }
 
   if(loading) return <LoadingScreen/>
@@ -370,6 +433,10 @@ export default function Home() {
       if (activeTab === 'workout') return <WorkoutTab {...common} deleteWorkout={deleteWorkout} toast={toast}/>
       if (activeTab === 'salud')   return <SaludTab   {...common} deleteMetrica={deleteMetrica} saveAnalysis={saveAnalysis} deleteAnalysis={deleteAnalysis} user={user} toast={toast}/>
       if (activeTab === 'habitos') return <HabitosTab/>
+    }
+    if (activeBlock === 'objetivos') {
+      if (activeTab === 'objetivos') return <ObjetivosTab goals={data.goals} achievements={data.achievements} onSave={saveGoal} onDelete={deleteGoal} onMarkDone={markGoalDone} onSaveAchievement={saveAchievement} isMobile={isMobile}/>
+      if (activeTab === 'logros')    return <LogrosTab achievements={data.achievements} goals={data.goals} onSave={saveAchievement} onDelete={deleteAchievement} isMobile={isMobile}/>
     }
     return null
   }

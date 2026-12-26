@@ -1,7 +1,7 @@
 import { G, BLOCKS } from '../../lib/constants'
-import { CalendarIcon, WalletIcon, StarIcon } from './icons'
+import { CalendarIcon, WalletIcon, StarIcon, TrophyIcon } from './icons'
 
-const BLOCK_ICON = { agenda: CalendarIcon, finanzas: WalletIcon, upgrade: StarIcon }
+const BLOCK_ICON = { agenda: CalendarIcon, finanzas: WalletIcon, upgrade: StarIcon, objetivos: TrophyIcon }
 
 export default function BottomNav({ activeBlock, navigate }) {
   return (
